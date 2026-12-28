@@ -183,3 +183,103 @@ export async function adminSuspendSeller(req, res, next) {
     return next(error);
   }
 }
+
+export async function getPublicSellerProfile(req, res, next) {
+  try {
+    const seller = await findUserById(req.params.id);
+    if (!seller || seller.role !== 'seller') {
+      return sendError(res, { statusCode: 404, message: 'Seller not found.' });
+    }
+
+    const db = getDB();
+    const sellerId = seller._id ? seller._id.toString() : seller.id;
+    const [listingCount, ratingAgg] = await Promise.all([
+      db.collection('listings').countDocuments({ sellerId, status: 'approved' }),
+      db
+        .collection('reviews')
+        .aggregate([
+          { $match: { sellerId } },
+          {
+            $group: {
+              _id: null,
+              averageRating: { $avg: '$rating' },
+              reviewCount: { $sum: 1 },
+            },
+          },
+        ])
+        .toArray(),
+    ]);
+
+    const stats = ratingAgg[0] || { averageRating: 0, reviewCount: 0 };
+
+    return sendSuccess(res, {
+      message: 'Public seller profile retrieved.',
+      data: {
+        seller: {
+          id: sellerId,
+          name: seller.name,
+          businessName: seller.businessName || seller.name,
+          businessDescription: seller.businessDescription || '',
+          sellerStatus: seller.sellerStatus,
+          profileImage: seller.profileImage || '',
+          approvedListingsCount: listingCount,
+          averageRating: Number((stats.averageRating || 0).toFixed(1)),
+          reviewCount: stats.reviewCount || 0,
+        },
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function adminGetSellerStats(req, res, next) {
+  try {
+    const db = getDB();
+    const [sellers, listingCounts, orderStats] = await Promise.all([
+      db
+        .collection('users')
+        .find({ role: 'seller' }, { projection: { password: 0 } })
+        .sort({ createdAt: -1 })
+        .toArray(),
+      db
+        .collection('listings')
+        .aggregate([{ $group: { _id: '$sellerId', count: { $sum: 1 } } }])
+        .toArray(),
+      db
+        .collection('orders')
+        .aggregate([
+          {
+            $group: {
+              _id: '$sellerId',
+              orders: { $sum: 1 },
+              revenue: {
+                $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$amount', 0] },
+              },
+            },
+          },
+        ])
+        .toArray(),
+    ]);
+
+    const listingMap = Object.fromEntries(listingCounts.map((l) => [l._id, l.count]));
+    const orderMap = Object.fromEntries(orderStats.map((o) => [o._id, o]));
+
+    const enriched = sellers.map((s) => {
+      const sid = s._id ? s._id.toString() : s.id;
+      return {
+        ...s,
+        totalListings: listingMap[sid] || 0,
+        totalOrders: orderMap[sid]?.orders || 0,
+        totalRevenue: orderMap[sid]?.revenue || 0,
+      };
+    });
+
+    return sendSuccess(res, {
+      message: 'Seller statistics retrieved.',
+      data: { sellers: enriched },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}

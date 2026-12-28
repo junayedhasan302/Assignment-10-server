@@ -2,12 +2,14 @@ import express from 'express';
 import { verifyToken } from '../../middleware/verifyToken.js';
 import { verifyRole } from '../../middleware/verifyRole.js';
 import {
+  adminGetSellerStats,
   adminGetUsers,
   adminPromoteSeller,
   adminSuspendSeller,
   adminToggleBan,
   getMyProfile,
   getMyWishlist,
+  getPublicSellerProfile,
   toggleWishlistItem,
   updateMyProfile,
 } from './user.controller.js';
@@ -18,6 +20,8 @@ router.get('/profile', verifyToken, getMyProfile);
 router.patch('/profile', verifyToken, updateMyProfile);
 router.get('/wishlist', verifyToken, getMyWishlist);
 router.post('/wishlist/:listingId', verifyToken, toggleWishlistItem);
+router.get('/sellers/stats', verifyToken, verifyRole('admin'), adminGetSellerStats);
+router.get('/:id/public', getPublicSellerProfile);
 
 // Admin user management routes
 router.get('/', verifyToken, verifyRole('admin'), adminGetUsers);
