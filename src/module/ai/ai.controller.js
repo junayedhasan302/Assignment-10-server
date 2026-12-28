@@ -39,14 +39,29 @@ function parseSearchHints(message) {
   const stopWords = new Set([
     'i', 'am', 'looking', 'for', 'a', 'an', 'the', 'used', 'new', 'need', 'want',
     'under', 'below', 'in', 'bdt', 'tk', 'usd', 'price', 'cheap', 'good', 'best',
-    'please', 'find', 'me', 'show', 'listings', 'product', 'products', 'buy',
+    'please', 'find', 'me', 'show', 'listings', 'product', 'products', 'buy', 'are',
+    'here', 'how', 'do', 'does', 'work', 'what', 'can', 'you', 'tell', 'about',
   ]);
   const keywords = text
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !stopWords.has(w) && !/^\d+$/.test(w));
+    .filter((w) => w.length >= 2 && !stopWords.has(w) && !/^\d+$/.test(w))
+    .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
 
   return { maxPrice, location, keywords };
+}
+
+function buildFaqFallback(text) {
+  if (/payment|stripe|pay|checkout|refund/i.test(text)) {
+    return 'On kena-becha (কেনা-বেচা), click "Buy Now with Stripe" on any approved listing, enter your shipping address, and complete payment on Stripe Checkout. Our server verifies your payment directly with Stripe before confirming your order.';
+  }
+  if (/review|rating/i.test(text)) {
+    return 'Once your order is shipped and you mark it as "Delivered" in your Buyer Dashboard, you can leave one verified 1–5 star review for that order.';
+  }
+  if (/sell|seller|listing|approve|approval/i.test(text)) {
+    return 'To sell on kena-becha, register as a Seller or apply via "Become a Seller". Once an admin approves your seller account, you can create listings from your Seller Dashboard (new listings are reviewed by an admin before going live).';
+  }
+  return null;
 }
 
 export async function askShoppingAssistant(req, res, next) {
@@ -116,9 +131,11 @@ export async function askShoppingAssistant(req, res, next) {
 
     const aiClient = getGeminiClient();
     if (!aiClient) {
-      const fallbackReply =
-        safeListingsContext.length > 0
-          ? `Here are ${safeListingsContext.length} approved marketplace listing(s) from our database matching your request. (Note: Configure GEMINI_API_KEY on the server for full conversational Gemini AI responses.)`
+      const faqAnswer = buildFaqFallback(message);
+      const fallbackReply = faqAnswer
+        ? `${faqAnswer} (Note: Add GEMINI_API_KEY in server/.env for full conversational Gemini AI.)`
+        : safeListingsContext.length > 0
+          ? `Here are ${safeListingsContext.length} approved listing(s) on kena-becha matching your request. (Note: Add GEMINI_API_KEY in server/.env for full conversational Gemini AI.)`
           : 'No approved listings currently match your exact criteria in the database. Try browsing all categories or adjusting your budget/location.';
 
       return sendSuccess(res, {
@@ -133,7 +150,7 @@ export async function askShoppingAssistant(req, res, next) {
     }
 
     const systemPrompt = [
-      'You are the Assignment-10 Community Marketplace Shopping Assistant.',
+      'You are the kena-becha (কেনা-বেচা) Community Marketplace Shopping Assistant.',
       'STRICT RULES:',
       '1. ONLY recommend products present in the APPROVED_LISTINGS JSON below.',
       '2. NEVER invent a product, price, seller, or availability.',
