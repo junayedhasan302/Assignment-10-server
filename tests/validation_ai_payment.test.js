@@ -239,6 +239,18 @@ describe('Payment Mismatches, AI Edge Cases & Seller Stats', () => {
     assert.equal(goodAvatar.status, 200);
     const avatarBody = await goodAvatar.json();
     assert.equal(avatarBody.data.profileImage, validPng);
+    assert.equal(avatarBody.data.uploadProvider, 'local_fallback');
+
+    // Valid https image URL also succeeds
+    const urlAvatar = await fetch(`${baseUrl}/api/users/profile/avatar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyerToken}` },
+      body: JSON.stringify({ imageUrl: 'https://i.ibb.co/example/avatar.png' }),
+    });
+    assert.equal(urlAvatar.status, 200);
+    const urlBody = await urlAvatar.json();
+    assert.equal(urlBody.data.profileImage, 'https://i.ibb.co/example/avatar.png');
+    assert.equal(urlBody.data.uploadProvider, 'url');
 
     // Attempting role escalation during profile update must not change role
     const escRes = await fetch(`${baseUrl}/api/users/profile`, {

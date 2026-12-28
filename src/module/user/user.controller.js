@@ -71,17 +71,55 @@ export async function updateMyProfile(req, res, next) {
 
 export async function uploadMyAvatar(req, res, next) {
   try {
-    const rawImage = req.body?.imageData ?? req.body?.imageUrl ?? '';
-    const check = validateAvatarInput(rawImage);
+    const rawImageUrl = req.body?.imageUrl;
+    const rawImageData = req.body?.imageData;
+    const rawInput = rawImageUrl ?? rawImageData ?? '';
+
+    const check = validateAvatarInput(rawInput);
     if (!check.valid) {
       return sendError(res, { statusCode: 400, message: check.error });
     }
 
-    const updated = await updateUserProfile(req.user.id, { profileImage: check.value });
+    let finalProfileImage = check.value;
+    let uploadProvider = 'url';
+
+    if (check.value.startsWith('data:image/')) {
+      const imgbbKey = process.env.IMGBB_API_KEY;
+      if (imgbbKey && !imgbbKey.includes('replace_with')) {
+        const base64Payload = check.value.split(',')[1];
+        const formBody = new URLSearchParams();
+        formBody.set('key', imgbbKey);
+        formBody.set('image', base64Payload);
+
+        const imgbbRes = await fetch('https://api.imgbb.com/1/upload', {
+          method: 'POST',
+          body: formBody,
+        });
+        const imgbbJson = await imgbbRes.json().catch(() => null);
+
+        if (!imgbbRes.ok || !imgbbJson?.success || !imgbbJson?.data?.url) {
+          return sendError(res, {
+            statusCode: 502,
+            message: imgbbJson?.error?.message || 'ImgBB image upload failed.',
+          });
+        }
+
+        finalProfileImage = imgbbJson.data.display_url || imgbbJson.data.url;
+        uploadProvider = 'imgbb';
+      } else {
+        uploadProvider = 'local_fallback';
+      }
+    }
+
+    const updated = await updateUserProfile(req.user.id, { profileImage: finalProfileImage });
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Profile image updated successfully.',
-      data: { profileImage: updated?.profileImage || check.value, user: updated },
+      data: {
+        profileImage: updated?.profileImage || finalProfileImage,
+        uploadProvider,
+        user: updated,
+      },
     });
   } catch (error) {
     return next(error);
