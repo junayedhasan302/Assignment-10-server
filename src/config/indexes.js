@@ -23,5 +23,6 @@ export async function ensureIndexes(db) {
     db.collection('reviews').createIndex({ listingId: 1 }),
     db.collection('sellerApplications').createIndex({ userId: 1, createdAt: -1 }),
     db.collection('sellerApplications').createIndex({ status: 1 }),
+    db.collection('notifications').createIndex({ userId: 1, createdAt: -1 }),
   ]);
 }

@@ -3,6 +3,7 @@ import { getDB } from '../../config/db.js';
 import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination, toObjectId } from '../../utils/query.js';
 import { findListingById } from '../listing/listing.model.js';
+import { createNotification } from '../notification/notification.model.js';
 import { createOrder, findOrderById, updateOrderById } from '../order/order.model.js';
 import { getStripeClient } from './payment.service.js';
 
@@ -235,6 +236,23 @@ export async function verifyCheckoutSession(req, res, next) {
       paymentStatus: 'paid',
       status: 'confirmed',
     });
+
+    await Promise.all([
+      createNotification({
+        userId: order.buyerId,
+        type: 'payment_success',
+        title: 'Payment Confirmed',
+        message: `Your payment for "${order.listingTitle}" was verified.`,
+        link: '/dashboard/user?tab=orders',
+      }),
+      createNotification({
+        userId: order.sellerId,
+        type: 'payment_success',
+        title: 'Order Paid & Confirmed',
+        message: `Payment received for "${order.listingTitle}". Ready to ship.`,
+        link: '/dashboard/seller?tab=sales',
+      }),
+    ]);
 
     return sendSuccess(res, {
       statusCode: 200,

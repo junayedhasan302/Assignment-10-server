@@ -2,6 +2,7 @@ import { getDB } from '../../config/db.js';
 import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination } from '../../utils/query.js';
 import { findListingById } from '../listing/listing.model.js';
+import { createNotification } from '../notification/notification.model.js';
 import { createOrder, findOrderById, listOrders, updateOrderById } from './order.model.js';
 
 export async function placeOrder(req, res, next) {
@@ -30,6 +31,14 @@ export async function placeOrder(req, res, next) {
       listingTitle: listing.title,
       amount: listing.price,
       shippingAddress: shippingAddress.trim(),
+    });
+
+    await createNotification({
+      userId: listing.sellerId,
+      type: 'order_new',
+      title: 'New Order Received',
+      message: `A buyer placed an order for "${listing.title}".`,
+      link: '/dashboard/seller?tab=sales',
     });
 
     return sendSuccess(res, {
@@ -117,6 +126,13 @@ export async function markOrderShipped(req, res, next) {
     }
 
     const updated = await updateOrderById(req.params.id, { status: 'shipped' });
+    await createNotification({
+      userId: order.buyerId,
+      type: 'order_status',
+      title: 'Order Shipped',
+      message: `Your order for "${order.listingTitle}" has been marked as shipped.`,
+      link: '/dashboard/user?tab=orders',
+    });
     return sendSuccess(res, {
       message: 'Order marked as shipped.',
       data: { order: updated },
@@ -143,6 +159,13 @@ export async function markOrderDelivered(req, res, next) {
     }
 
     const updated = await updateOrderById(req.params.id, { status: 'delivered' });
+    await createNotification({
+      userId: order.sellerId,
+      type: 'order_status',
+      title: 'Order Delivered',
+      message: `Buyer confirmed delivery for "${order.listingTitle}".`,
+      link: '/dashboard/seller?tab=sales',
+    });
     return sendSuccess(res, {
       message: 'Order marked as delivered.',
       data: { order: updated },

@@ -2,6 +2,7 @@ import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination, toObjectId } from '../../utils/query.js';
 import { getDB } from '../../config/db.js';
 import { findUserById } from '../user/user.model.js';
+import { createNotification } from '../notification/notification.model.js';
 import {
   countOrdersForListing,
   createListing,
@@ -341,6 +342,16 @@ export async function adminModerateListing(req, res, next) {
     const updated = await updateListingById(req.params.id, updates);
     if (!updated) {
       return sendError(res, { statusCode: 404, message: 'Listing not found.' });
+    }
+
+    if (status === 'approved' || status === 'rejected') {
+      await createNotification({
+        userId: updated.sellerId,
+        type: 'listing_moderation',
+        title: `Listing ${status === 'approved' ? 'Approved' : 'Rejected'}`,
+        message: `Your listing "${updated.title}" has been ${status}.`,
+        link: status === 'approved' ? `/listings/${updated._id.toString()}` : '/dashboard/seller?tab=listings',
+      });
     }
 
     return sendSuccess(res, {

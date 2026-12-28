@@ -15,6 +15,7 @@ import paymentRoutes from './module/payment/payment.routes.js';
 import reviewRoutes from './module/review/review.routes.js';
 import analyticsRoutes from './module/analytics/analytics.routes.js';
 import aiRoutes from './module/ai/ai.routes.js';
+import notificationRoutes from './module/notification/notification.routes.js';
 
 const app = express();
 
@@ -82,6 +83,7 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

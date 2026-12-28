@@ -1,5 +1,6 @@
 import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination } from '../../utils/query.js';
+import { createNotification } from '../notification/notification.model.js';
 import {
   createSellerApplication,
   findApplicationsByUser,
@@ -94,6 +95,17 @@ export async function adminReviewSellerApplication(req, res, next) {
     if (!updated) {
       return sendError(res, { statusCode: 404, message: 'Seller application not found.' });
     }
+
+    await createNotification({
+      userId: updated.userId,
+      type: 'seller_application',
+      title: `Seller Application ${status === 'approved' ? 'Approved' : 'Rejected'}`,
+      message:
+        status === 'approved'
+          ? `Your seller application for "${updated.businessName}" has been approved!`
+          : `Your seller application for "${updated.businessName}" was not approved.`,
+      link: status === 'approved' ? '/dashboard/seller' : '/dashboard/user',
+    });
 
     return sendSuccess(res, {
       message: `Seller application ${status}.`,
