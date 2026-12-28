@@ -60,6 +60,23 @@ export function initAuth(forceReinit = false) {
         trustedProviders: ['google'],
       },
     },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            if (user.image && !user.profileImage) {
+              return {
+                data: {
+                  ...user,
+                  profileImage: user.image,
+                },
+              };
+            }
+            return { data: user };
+          },
+        },
+      },
+    },
     user: {
       modelName: 'users',
       additionalFields: {

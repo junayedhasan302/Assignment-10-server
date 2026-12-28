@@ -66,7 +66,7 @@ async function authenticateFromHeader(authHeader) {
         sellerStatus: user.sellerStatus || null,
         businessName: user.businessName || '',
         isBanned: Boolean(user.isBanned),
-        profileImage: user.profileImage || '',
+        profileImage: user.profileImage || user.image || '',
       },
     };
   } catch {

@@ -17,6 +17,9 @@ export async function getMyProfile(req, res, next) {
     if (!user) {
       return sendError(res, { statusCode: 404, message: 'User not found.' });
     }
+    if (!user.profileImage && user.image) {
+      user.profileImage = user.image;
+    }
     return sendSuccess(res, {
       message: 'Profile retrieved.',
       data: { user },
