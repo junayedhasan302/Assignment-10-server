@@ -1,5 +1,6 @@
 import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination, toObjectId } from '../../utils/query.js';
+import { isNonEmptyString, isValidPositiveNumber, sanitizeImageUrls } from '../../utils/validate.js';
 import { getDB } from '../../config/db.js';
 import { findUserById } from '../user/user.model.js';
 import { createNotification } from '../notification/notification.model.js';
@@ -137,17 +138,17 @@ export async function createSellerListing(req, res, next) {
   try {
     const { title, description, images = [], price, categoryId, condition, location } = req.body || {};
 
-    if (!title || !description || price === undefined || !categoryId || !condition || !location) {
+    if (!isNonEmptyString(title) || !isNonEmptyString(description) || price === undefined || !categoryId || !condition || !isNonEmptyString(location)) {
       return sendError(res, {
         statusCode: 400,
         message: 'Title, description, price, categoryId, condition, and location are required.',
       });
     }
 
-    const numericPrice = Number(price);
-    if (Number.isNaN(numericPrice) || numericPrice <= 0) {
+    if (!isValidPositiveNumber(price)) {
       return sendError(res, { statusCode: 400, message: 'Price must be a positive number.' });
     }
+    const numericPrice = Number(price);
 
     const normalizedCondition = String(condition).toLowerCase().trim();
     if (!VALID_CONDITIONS.includes(normalizedCondition)) {
@@ -166,9 +167,7 @@ export async function createSellerListing(req, res, next) {
       return sendError(res, { statusCode: 404, message: 'Active category not found.' });
     }
 
-    const normalizedImages = Array.isArray(images)
-      ? images.map((img) => String(img).trim()).filter(Boolean)
-      : [];
+    const normalizedImages = sanitizeImageUrls(images);
 
     const listing = await createListing({
       title: String(title).trim(),
