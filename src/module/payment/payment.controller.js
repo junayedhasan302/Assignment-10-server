@@ -74,7 +74,6 @@ export async function createCheckoutSession(req, res, next) {
       currency,
       method: 'stripe',
       status: 'unpaid',
-      stripeSessionId: null,
       gatewayResponse: null,
       createdAt: new Date(),
     };
@@ -84,7 +83,6 @@ export async function createCheckoutSession(req, res, next) {
 
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      payment_method_types: ['card'],
       line_items: [
         {
           price_data: {
