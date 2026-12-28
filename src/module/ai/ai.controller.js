@@ -171,7 +171,7 @@ export async function askShoppingAssistant(req, res, next) {
     const fullPrompt = `${systemPrompt}\n\n${safeHistory ? `Conversation History:\n${safeHistory}\n\n` : ''}User: ${message.trim()}`;
 
     const response = await aiClient.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       contents: fullPrompt,
     });
 
