@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import { MongoClient } from 'mongodb';
 
 let client = null;
@@ -18,6 +19,10 @@ export async function connectDB(overrideUri = null, overrideDbName = null) {
   if (!uri) {
     console.warn('[DB] MONGODB_URI is not set. Skipping database connection.');
     return null;
+  }
+
+  if (uri.startsWith('mongodb+srv://')) {
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
   }
 
   client = new MongoClient(uri);
