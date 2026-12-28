@@ -45,7 +45,7 @@ app.all('/api/auth/*splat', (req, res) => {
   return toNodeHandler(auth)(req, res);
 });
 
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '4mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 app.get('/api/health', async (req, res) => {

@@ -12,12 +12,14 @@ import {
   getPublicSellerProfile,
   toggleWishlistItem,
   updateMyProfile,
+  uploadMyAvatar,
 } from './user.controller.js';
 
 const router = express.Router();
 
 router.get('/profile', verifyToken, getMyProfile);
 router.patch('/profile', verifyToken, updateMyProfile);
+router.post('/profile/avatar', verifyToken, uploadMyAvatar);
 router.get('/wishlist', verifyToken, getMyWishlist);
 router.post('/wishlist/:listingId', verifyToken, toggleWishlistItem);
 router.get('/sellers/stats', verifyToken, verifyRole('admin'), adminGetSellerStats);

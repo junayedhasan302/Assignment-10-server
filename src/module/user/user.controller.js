@@ -1,5 +1,6 @@
 import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination, toObjectId } from '../../utils/query.js';
+import { validateAvatarInput } from '../../utils/validate.js';
 import { getDB } from '../../config/db.js';
 import {
   findUserById,
@@ -31,7 +32,17 @@ export async function updateMyProfile(req, res, next) {
     const { name, profileImage, phone, address, businessName, businessDescription } = req.body || {};
 
     if (typeof name === 'string' && name.trim()) allowed.name = name.trim();
-    if (typeof profileImage === 'string') allowed.profileImage = profileImage.trim();
+    if (typeof profileImage === 'string') {
+      if (profileImage.trim() === '') {
+        allowed.profileImage = '';
+      } else {
+        const avatarCheck = validateAvatarInput(profileImage);
+        if (!avatarCheck.valid) {
+          return sendError(res, { statusCode: 400, message: avatarCheck.error });
+        }
+        allowed.profileImage = avatarCheck.value;
+      }
+    }
     if (typeof phone === 'string') allowed.phone = phone.trim();
     if (typeof address === 'string') allowed.address = address.trim();
 
@@ -52,6 +63,25 @@ export async function updateMyProfile(req, res, next) {
     return sendSuccess(res, {
       message: 'Profile updated successfully.',
       data: { user: updated },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function uploadMyAvatar(req, res, next) {
+  try {
+    const rawImage = req.body?.imageData ?? req.body?.imageUrl ?? '';
+    const check = validateAvatarInput(rawImage);
+    if (!check.valid) {
+      return sendError(res, { statusCode: 400, message: check.error });
+    }
+
+    const updated = await updateUserProfile(req.user.id, { profileImage: check.value });
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Profile image updated successfully.',
+      data: { profileImage: updated?.profileImage || check.value, user: updated },
     });
   } catch (error) {
     return next(error);

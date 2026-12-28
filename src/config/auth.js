@@ -5,6 +5,17 @@ import { getClient, getDB } from './db.js';
 
 let authInstance = null;
 
+export function isGoogleAuthEnabled() {
+  const cid = process.env.GOOGLE_CLIENT_ID;
+  const csec = process.env.GOOGLE_CLIENT_SECRET;
+  return Boolean(
+    cid &&
+      csec &&
+      !cid.includes('replace_with') &&
+      !csec.includes('replace_with')
+  );
+}
+
 /**
  * Initializes (or returns the cached) Better Auth instance bound to the active
  * MongoDB database. Returns null if the database is not connected.
@@ -24,6 +35,15 @@ export function initAuth(forceReinit = false) {
   const secret = process.env.BETTER_AUTH_SECRET || 'dev-only-change-this-secret-before-production-32chars';
   const trustedOrigin = process.env.CLIENT_URL || 'http://localhost:3000';
 
+  const socialProviders = isGoogleAuthEnabled()
+    ? {
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+        },
+      }
+    : {};
+
   authInstance = betterAuth({
     database: mongodbAdapter(db),
     baseURL,
@@ -32,6 +52,13 @@ export function initAuth(forceReinit = false) {
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 6,
+    },
+    socialProviders,
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ['google'],
+      },
     },
     user: {
       modelName: 'users',

@@ -1,5 +1,5 @@
 import { ObjectId } from 'mongodb';
-import { getAuth } from '../../config/auth.js';
+import { getAuth, isGoogleAuthEnabled } from '../../config/auth.js';
 import { getDB } from '../../config/db.js';
 import { sendError, sendSuccess } from '../../utils/response.js';
 
@@ -124,5 +124,16 @@ export async function getCurrentUser(req, res) {
     statusCode: 200,
     message: 'Authenticated user retrieved.',
     data: { user: req.user },
+  });
+}
+
+export async function getAuthProviders(req, res) {
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: 'Authentication providers retrieved.',
+    data: {
+      emailAndPassword: true,
+      google: isGoogleAuthEnabled(),
+    },
   });
 }

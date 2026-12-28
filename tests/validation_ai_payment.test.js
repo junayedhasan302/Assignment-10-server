@@ -213,4 +213,42 @@ describe('Payment Mismatches, AI Edge Cases & Seller Stats', () => {
     assert.ok(statsBody.data.sellers.length >= 1);
     assert.equal(statsBody.data.sellers[0].totalListings, 1);
   });
+
+  it('exposes auth providers and validates profile avatar upload without role escalation', async () => {
+    const provRes = await fetch(`${baseUrl}/api/auth/providers`);
+    assert.equal(provRes.status, 200);
+    const provBody = await provRes.json();
+    assert.equal(provBody.data.emailAndPassword, true);
+    assert.equal(typeof provBody.data.google, 'boolean');
+
+    // Invalid MIME type must fail with 400
+    const badAvatar = await fetch(`${baseUrl}/api/users/profile/avatar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyerToken}` },
+      body: JSON.stringify({ imageData: 'data:image/svg+xml;base64,PHN2Zz4=' }),
+    });
+    assert.equal(badAvatar.status, 400);
+
+    // Valid PNG base64 avatar succeeds
+    const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const goodAvatar = await fetch(`${baseUrl}/api/users/profile/avatar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyerToken}` },
+      body: JSON.stringify({ imageData: validPng }),
+    });
+    assert.equal(goodAvatar.status, 200);
+    const avatarBody = await goodAvatar.json();
+    assert.equal(avatarBody.data.profileImage, validPng);
+
+    // Attempting role escalation during profile update must not change role
+    const escRes = await fetch(`${baseUrl}/api/users/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyerToken}` },
+      body: JSON.stringify({ name: 'Buyer Updated', role: 'admin', sellerStatus: 'approved' }),
+    });
+    assert.equal(escRes.status, 200);
+    const escBody = await escRes.json();
+    assert.equal(escBody.data.user.role, 'user');
+    assert.equal(escBody.data.user.sellerStatus, null);
+  });
 });
