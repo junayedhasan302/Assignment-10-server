@@ -235,6 +235,14 @@ export async function verifyCheckoutSession(req, res, next) {
       status: 'confirmed',
     });
 
+    const listingOid = toObjectId(order.listingId);
+    if (listingOid) {
+      await db.collection('listings').updateOne(
+        { _id: listingOid, status: 'approved' },
+        { $set: { status: 'sold', isFeatured: false, updatedAt: new Date() } }
+      );
+    }
+
     await Promise.all([
       createNotification({
         userId: order.buyerId,

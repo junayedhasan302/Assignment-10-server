@@ -332,12 +332,13 @@ describe('Full Marketplace E2E Backend Flows', () => {
     assert.equal(adminData.totalRevenue, 25000);
     assert.equal(adminData.totalListings, 3);
 
-    // AI Assistant with mocked Gemini client
+    // AI Assistant with mocked Gemini client (recommends only unsold approved listings)
     setGeminiClient({
       models: {
         generateContent: async ({ contents }) => {
-          assert.ok(contents.includes('Used iPhone 12'));
-          return { text: 'I found Used iPhone 12 for 25000 in Dhaka.' };
+          assert.ok(contents.includes('ThinkPad X1 Carbon'));
+          assert.ok(!contents.includes('Used iPhone 12'));
+          return { text: 'I found ThinkPad X1 Carbon for 42000 in Dhaka.' };
         },
       },
     });
@@ -345,7 +346,7 @@ describe('Full Marketplace E2E Backend Flows', () => {
     const aiRes = await fetch(`${baseUrl}/api/ai/assistant`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'I am looking for a used iPhone under 30,000 BDT in Dhaka.' }),
+      body: JSON.stringify({ message: 'I am looking for a ThinkPad under 50,000 BDT in Dhaka.' }),
     });
     assert.equal(aiRes.status, 200);
     const aiBody = await aiRes.json();

@@ -244,6 +244,15 @@ export async function adminRefundOrder(req, res, next) {
       { $set: { status: 'refunded' } }
     );
 
+    const { toObjectId } = await import('../../utils/query.js');
+    const listingOid = toObjectId(order.listingId);
+    if (listingOid) {
+      await getDB().collection('listings').updateOne(
+        { _id: listingOid, status: 'sold' },
+        { $set: { status: 'approved', updatedAt: new Date() } }
+      );
+    }
+
     return sendSuccess(res, {
       message: 'Order refunded.',
       data: { order: updated },
