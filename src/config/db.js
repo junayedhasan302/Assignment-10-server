@@ -4,17 +4,16 @@ let client = null;
 let db = null;
 
 /**
- * Connects to MongoDB using MONGODB_URI and returns the database instance.
- * Returns null if MONGODB_URI is not configured yet so the server can still
- * start for foundation health checks.
+ * Connects to MongoDB using MONGODB_URI (or an optional override URI for tests)
+ * and returns the database instance.
  */
-export async function connectDB() {
-  if (db) {
+export async function connectDB(overrideUri = null, overrideDbName = null) {
+  if (db && !overrideUri) {
     return db;
   }
 
-  const uri = process.env.MONGODB_URI;
-  const dbName = process.env.MONGODB_DB_NAME || 'assignment_10';
+  const uri = overrideUri || process.env.MONGODB_URI;
+  const dbName = overrideDbName || process.env.MONGODB_DB_NAME || 'assignment_10';
 
   if (!uri) {
     console.warn('[DB] MONGODB_URI is not set. Skipping database connection.');
@@ -33,6 +32,13 @@ export async function connectDB() {
  */
 export function getDB() {
   return db;
+}
+
+/**
+ * Returns the active MongoDB client instance, or null if not connected.
+ */
+export function getClient() {
+  return client;
 }
 
 /**
