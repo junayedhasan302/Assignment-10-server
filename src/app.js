@@ -6,6 +6,15 @@ import { getAuth } from './config/auth.js';
 import { sendError, sendSuccess } from './utils/response.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import authRoutes from './module/auth/auth.routes.js';
+import userRoutes from './module/user/user.routes.js';
+import sellerApplicationRoutes from './module/sellerApplication/sellerApplication.routes.js';
+import categoryRoutes from './module/category/category.routes.js';
+import listingRoutes from './module/listing/listing.routes.js';
+import orderRoutes from './module/order/order.routes.js';
+import paymentRoutes from './module/payment/payment.routes.js';
+import reviewRoutes from './module/review/review.routes.js';
+import analyticsRoutes from './module/analytics/analytics.routes.js';
+import aiRoutes from './module/ai/ai.routes.js';
 
 const app = express();
 
@@ -63,6 +72,16 @@ app.get('/api/health', async (req, res) => {
     },
   });
 });
+
+app.use('/api/users', userRoutes);
+app.use('/api/seller-applications', sellerApplicationRoutes);
+app.use('/api/categories', categoryRoutes);
+app.use('/api/listings', listingRoutes);
+app.use('/api/orders', orderRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/reviews', reviewRoutes);
+app.use('/api/analytics', analyticsRoutes);
+app.use('/api/ai', aiRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
