@@ -3,7 +3,14 @@ import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination } from '../../utils/query.js';
 import { findListingById } from '../listing/listing.model.js';
 import { createNotification } from '../notification/notification.model.js';
-import { createOrder, findOrderById, listOrders, updateOrderById } from './order.model.js';
+import {
+  createOrder,
+  enrichOrderWithCurrency,
+  findOrderById,
+  listOrders,
+  pickPaymentCurrency,
+  updateOrderById,
+} from './order.model.js';
 
 export async function placeOrder(req, res, next) {
   try {
@@ -30,6 +37,7 @@ export async function placeOrder(req, res, next) {
       listingId: listing._id.toString(),
       listingTitle: listing.title,
       amount: listing.price,
+      currency: (process.env.STRIPE_CURRENCY || 'bdt').toLowerCase(),
       shippingAddress: shippingAddress.trim(),
     });
 
@@ -99,10 +107,29 @@ export async function getOrderDetails(req, res, next) {
       return sendError(res, { statusCode: 403, message: 'Forbidden: you do not have access to this order.' });
     }
 
-    const payment = await getDB().collection('payments').findOne({ orderId: order._id.toString() });
+    const payments = await getDB()
+      .collection('payments')
+      .find({ orderId: order._id.toString() })
+      .sort({ createdAt: -1 })
+      .toArray();
+    const payment =
+      payments.find((p) => p.status === 'paid') ||
+      payments.find((p) => p.status === 'refunded') ||
+      payments[0] ||
+      null;
+
+    const explicitCurrency =
+      typeof order.currency === 'string' && order.currency.trim() && order.currency.trim().toLowerCase() !== 'unknown'
+        ? order.currency.trim().toLowerCase()
+        : null;
+    const listing = await findListingById(order.listingId);
+    const listingImage = Array.isArray(listing?.images) && listing.images[0] ? listing.images[0] : null;
+    const resolvedCurrency = explicitCurrency || pickPaymentCurrency(payments);
+    const enrichedOrder = { ...order, currency: resolvedCurrency, listingImage };
+
     return sendSuccess(res, {
       message: 'Order details retrieved.',
-      data: { order, payment },
+      data: { order: enrichedOrder, payment },
     });
   } catch (error) {
     return next(error);

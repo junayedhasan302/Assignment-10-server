@@ -4,8 +4,23 @@ import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination, toObjectId } from '../../utils/query.js';
 import { findListingById } from '../listing/listing.model.js';
 import { createNotification } from '../notification/notification.model.js';
-import { createOrder, findOrderById, updateOrderById } from '../order/order.model.js';
+import { createOrder, enrichOrderWithCurrency, findOrderById, updateOrderById } from '../order/order.model.js';
 import { getStripeClient } from './payment.service.js';
+
+function getStripeProductImages(images) {
+  if (!Array.isArray(images)) return [];
+  return images
+    .filter((url) => typeof url === 'string' && /^https?:\/\//i.test(url.trim()))
+    .map((url) => url.trim())
+    .slice(0, 8);
+}
+
+async function fetchListingImage(listingId) {
+  const oid = toObjectId(listingId);
+  if (!oid) return null;
+  const listing = await getDB().collection('listings').findOne({ _id: oid }, { projection: { images: 1 } });
+  return Array.isArray(listing?.images) && listing.images[0] ? listing.images[0] : null;
+}
 
 export async function createCheckoutSession(req, res, next) {
   try {
@@ -17,10 +32,12 @@ export async function createCheckoutSession(req, res, next) {
       });
     }
 
+    const defaultCurrency = (process.env.STRIPE_CURRENCY || 'bdt').toLowerCase();
     const db = getDB();
     const { orderId, listingId, shippingAddress } = req.body || {};
     let order = null;
 
+    let stripeImages = [];
     if (orderId) {
       order = await findOrderById(orderId);
       if (!order) {
@@ -35,6 +52,8 @@ export async function createCheckoutSession(req, res, next) {
       if (['cancelled', 'refunded'].includes(order.status)) {
         return sendError(res, { statusCode: 400, message: `Cannot pay for a ${order.status} order.` });
       }
+      const existingListing = await findListingById(order.listingId);
+      stripeImages = getStripeProductImages(existingListing?.images);
     } else if (listingId) {
       if (!shippingAddress || typeof shippingAddress !== 'string' || !shippingAddress.trim()) {
         return sendError(res, { statusCode: 400, message: 'shippingAddress is required.' });
@@ -48,19 +67,21 @@ export async function createCheckoutSession(req, res, next) {
         return sendError(res, { statusCode: 400, message: 'You cannot purchase your own listing.' });
       }
 
+      stripeImages = getStripeProductImages(listing.images);
       order = await createOrder({
         buyerId: req.user.id,
         sellerId: listing.sellerId,
         listingId: listing._id.toString(),
         listingTitle: listing.title,
         amount: listing.price,
+        currency: defaultCurrency,
         shippingAddress: shippingAddress.trim(),
       });
     } else {
       return sendError(res, { statusCode: 400, message: 'Either orderId or listingId is required.' });
     }
 
-    const currency = (process.env.STRIPE_CURRENCY || 'usd').toLowerCase();
+    const currency = (order.currency || defaultCurrency).toLowerCase();
     const unitAmount = Math.round(Number(order.amount) * 100);
     const transactionId = `txn_${crypto.randomUUID()}`;
     const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
@@ -89,6 +110,7 @@ export async function createCheckoutSession(req, res, next) {
             currency,
             product_data: {
               name: order.listingTitle || 'Marketplace Item',
+              ...(stripeImages.length > 0 ? { images: stripeImages } : {}),
             },
             unit_amount: unitAmount,
           },
@@ -119,6 +141,7 @@ export async function createCheckoutSession(req, res, next) {
         orderId: order._id.toString(),
         paymentId,
         transactionId,
+        currency,
       },
     });
   } catch (error) {
@@ -174,10 +197,17 @@ export async function verifyCheckoutSession(req, res, next) {
 
     // Idempotency guard: already verified
     if (payment.status === 'paid' && order.paymentStatus === 'paid') {
+      const [enrichedOrder, listingImage] = await Promise.all([
+        enrichOrderWithCurrency({
+          ...order,
+          currency: order.currency || payment.currency || payment.gatewayResponse?.currency || null,
+        }),
+        fetchListingImage(order.listingId),
+      ]);
       return sendSuccess(res, {
         statusCode: 200,
         message: 'Payment already verified.',
-        data: { alreadyVerified: true, order, payment },
+        data: { alreadyVerified: true, order: { ...enrichedOrder, listingImage }, payment },
       });
     }
 
@@ -202,7 +232,7 @@ export async function verifyCheckoutSession(req, res, next) {
     }
 
     const expectedAmount = Math.round(Number(order.amount) * 100);
-    const expectedCurrency = (payment.currency || 'usd').toLowerCase();
+    const expectedCurrency = (payment.currency || order.currency || 'bdt').toLowerCase();
     const actualCurrency = String(session.currency || '').toLowerCase();
 
     if (session.amount_total !== expectedAmount || actualCurrency !== expectedCurrency) {
@@ -260,13 +290,27 @@ export async function verifyCheckoutSession(req, res, next) {
       }),
     ]);
 
+    const finalPayment = updatedPayment || (await paymentsCol.findOne({ _id: payment._id }));
+    const [enrichedOrder, listingImage] = await Promise.all([
+      enrichOrderWithCurrency({
+        ...updatedOrder,
+        currency:
+          updatedOrder?.currency ||
+          finalPayment?.currency ||
+          finalPayment?.gatewayResponse?.currency ||
+          actualCurrency ||
+          null,
+      }),
+      fetchListingImage(order.listingId),
+    ]);
+
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Payment verified and order confirmed.',
       data: {
         alreadyVerified: false,
-        order: updatedOrder,
-        payment: updatedPayment || (await paymentsCol.findOne({ _id: payment._id })),
+        order: { ...enrichedOrder, listingImage },
+        payment: finalPayment,
       },
     });
   } catch (error) {
