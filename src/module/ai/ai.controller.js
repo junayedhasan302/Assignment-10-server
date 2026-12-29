@@ -41,6 +41,9 @@ function parseSearchHints(message) {
     'under', 'below', 'in', 'bdt', 'tk', 'usd', 'price', 'cheap', 'good', 'best',
     'please', 'find', 'me', 'show', 'listings', 'product', 'products', 'buy', 'are',
     'here', 'how', 'do', 'does', 'work', 'what', 'can', 'you', 'tell', 'about',
+    'available', 'item', 'items', 'have', 'any', 'all', 'some', 'there', 'currently',
+    'browse', 'list', 'give', 'get', 'see', 'sale', 'on', 'to', 'of', 'is', 'it',
+    'with', 'your', 'our', 'this', 'that', 'store', 'marketplace', 'shop', 'hello', 'hi',
   ]);
   const keywords = text
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -157,6 +160,11 @@ export async function askShoppingAssistant(req, res, next) {
       '3. If no listing matches, state honestly that none currently match in the database and suggest available categories.',
       '4. Never ask for or expose private user data.',
       '5. Keep answers concise, helpful, and accurate.',
+      'MARKETPLACE_FAQ (use only for general platform questions):',
+      '- Payments & Checkout: Click "Buy Now with Stripe" on any approved listing, enter your shipping address, and complete payment on Stripe Checkout. The server verifies payment directly with Stripe before confirming the order. New orders default to BDT.',
+      '- Selling & Moderation: Register as a Seller or apply via "Become a Seller". After admin approval, you can submit listings from the Seller Dashboard. New listings require admin moderation before appearing publicly.',
+      '- Orders & Reviews: After an order is shipped and marked "Delivered" in the Buyer Dashboard, the buyer can leave one verified 1-5 star review for that order.',
+      '- Refunds: Paid orders cannot be cancelled directly by the buyer; contact an admin to process a refund.',
       `AVAILABLE_CATEGORIES: ${JSON.stringify(categories.map((c) => c.name))}`,
       `APPROVED_LISTINGS: ${JSON.stringify(safeListingsContext)}`,
     ].join('\n');
@@ -170,10 +178,37 @@ export async function askShoppingAssistant(req, res, next) {
 
     const fullPrompt = `${systemPrompt}\n\n${safeHistory ? `Conversation History:\n${safeHistory}\n\n` : ''}User: ${message.trim()}`;
 
-    const response = await aiClient.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents: fullPrompt,
-    });
+    let response;
+    try {
+      response = await aiClient.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: fullPrompt,
+      });
+    } catch (aiError) {
+      if (aiError?.status === 429) {
+        return sendError(res, {
+          statusCode: 429,
+          message: 'AI assistant rate limit reached. Please try again shortly.',
+        });
+      }
+
+      const faqAnswer = buildFaqFallback(message);
+      const fallbackReply = faqAnswer
+        ? faqAnswer
+        : safeListingsContext.length > 0
+          ? `Gemini AI is temporarily busy, so here are ${safeListingsContext.length} approved listing(s) from our database matching your request.`
+          : 'Gemini AI is temporarily busy right now, and no approved listings matched your exact criteria. Please try browsing all categories or try again shortly.';
+
+      return sendSuccess(res, {
+        message: 'Assistant response generated (temporary fallback).',
+        data: {
+          reply: fallbackReply,
+          recommendedListings: safeListingsContext,
+          categories: categories.map((c) => ({ id: c._id.toString(), name: c.name })),
+          aiMode: 'database_fallback',
+        },
+      });
+    }
 
     const replyText = response?.text || 'I could not generate a response right now. Please try again.';
 
@@ -187,12 +222,6 @@ export async function askShoppingAssistant(req, res, next) {
       },
     });
   } catch (error) {
-    if (error?.status === 429) {
-      return sendError(res, {
-        statusCode: 429,
-        message: 'AI assistant rate limit reached. Please try again shortly.',
-      });
-    }
     return next(error);
   }
 }

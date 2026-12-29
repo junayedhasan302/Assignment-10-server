@@ -7,6 +7,7 @@ import {
   adminPromoteSeller,
   adminSuspendSeller,
   adminToggleBan,
+  adminToggleVerifyUser,
   getMyProfile,
   getMyWishlist,
   getPublicSellerProfile,
@@ -28,6 +29,7 @@ router.get('/:id/public', getPublicSellerProfile);
 // Admin user management routes
 router.get('/', verifyToken, verifyRole('admin'), adminGetUsers);
 router.patch('/:id/ban', verifyToken, verifyRole('admin'), adminToggleBan);
+router.patch('/:id/verify', verifyToken, verifyRole('admin'), adminToggleVerifyUser);
 router.patch('/:id/promote-seller', verifyToken, verifyRole('admin'), adminPromoteSeller);
 router.patch('/:id/suspend-seller', verifyToken, verifyRole('admin'), adminSuspendSeller);
 

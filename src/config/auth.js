@@ -92,6 +92,7 @@ export function initAuth(forceReinit = false) {
         businessName: { type: 'string', required: false, defaultValue: '' },
         businessDescription: { type: 'string', required: false, defaultValue: '' },
         isBanned: { type: 'boolean', required: false, defaultValue: false, input: false },
+        isVerified: { type: 'boolean', required: false, defaultValue: false, input: false },
         wishlist: { type: 'string[]', required: false, defaultValue: [], input: false },
       },
     },

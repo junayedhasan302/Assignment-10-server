@@ -1,18 +1,13 @@
 import { getDB } from '../../config/db.js';
 import { buildUserIdFilter } from '../../utils/query.js';
 import { sendSuccess } from '../../utils/response.js';
-import { enrichOrdersWithCurrency } from '../order/order.model.js';
+import { buildOrderCurrencyAggregationStages, enrichOrdersWithCurrency } from '../order/order.model.js';
 
-function currencyBucketKey(currency) {
-  return currency ? String(currency).trim().toLowerCase() : 'unknown';
-}
-
-function summarizeTotalsByCurrency(orders = []) {
+function formatCurrencySummary(groupedRows = []) {
   const totalsByCurrency = {};
-  for (const order of orders) {
-    if (order.paymentStatus !== 'paid') continue;
-    const key = currencyBucketKey(order.currency);
-    totalsByCurrency[key] = (totalsByCurrency[key] || 0) + Number(order.amount || 0);
+  for (const row of groupedRows) {
+    if (!row?.currency) continue;
+    totalsByCurrency[row.currency] = Number(row.amount || 0);
   }
   const currencies = Object.keys(totalsByCurrency);
   const singleCurrency = currencies.length === 1 && currencies[0] !== 'unknown' ? currencies[0] : null;
@@ -24,52 +19,35 @@ function summarizeTotalsByCurrency(orders = []) {
   };
 }
 
-function buildMonthlyTrendsByCurrency(orders = [], { paidOnly = false } = {}) {
-  const map = new Map();
-  for (const order of orders) {
-    if (paidOnly && order.paymentStatus !== 'paid') continue;
-    const createdAt = order.createdAt ? new Date(order.createdAt) : null;
-    if (!createdAt || Number.isNaN(createdAt.getTime())) continue;
-    const month = createdAt.toISOString().slice(0, 7);
-    const currency = currencyBucketKey(order.currency);
-    const key = `${month}::${currency}`;
-    if (!map.has(key)) {
-      map.set(key, { month, currency, orders: 0, revenue: 0 });
-    }
-    const bucket = map.get(key);
-    bucket.orders += 1;
-    if (order.paymentStatus === 'paid') {
-      bucket.revenue += Number(order.amount || 0);
-    }
-  }
-  return [...map.values()].sort((a, b) => {
-    if (a.month !== b.month) return a.month.localeCompare(b.month);
-    return a.currency.localeCompare(b.currency);
-  });
-}
-
 export async function getUserDashboardAnalytics(req, res, next) {
   try {
     const db = getDB();
     const userId = req.user.id;
+    const ordersCol = db.collection('orders');
 
-    const [rawPaidOrders, totalOrders, userDoc, rawRecentOrders, recentReviews] = await Promise.all([
-      db
-        .collection('orders')
-        .find({ buyerId: userId, paymentStatus: 'paid' }, { projection: { amount: 1, currency: 1, paymentStatus: 1 } })
+    const [spentByCurrencyRows, totalOrders, userDoc, rawRecentOrders, recentReviews] = await Promise.all([
+      ordersCol
+        .aggregate([
+          { $match: { buyerId: userId, paymentStatus: 'paid' } },
+          ...buildOrderCurrencyAggregationStages(),
+          {
+            $group: {
+              _id: '$resolvedCurrency',
+              amount: { $sum: '$amount' },
+            },
+          },
+          { $sort: { _id: 1 } },
+          { $project: { _id: 0, currency: '$_id', amount: 1 } },
+        ])
         .toArray(),
-      db.collection('orders').countDocuments({ buyerId: userId }),
+      ordersCol.countDocuments({ buyerId: userId }),
       db.collection('users').findOne(buildUserIdFilter(userId), { projection: { wishlist: 1 } }),
-      db.collection('orders').find({ buyerId: userId }).sort({ createdAt: -1 }).limit(5).toArray(),
+      ordersCol.find({ buyerId: userId }).sort({ createdAt: -1 }).limit(5).toArray(),
       db.collection('reviews').find({ reviewerId: userId }).sort({ createdAt: -1 }).limit(5).toArray(),
     ]);
 
-    const [paidOrders, recentOrders] = await Promise.all([
-      enrichOrdersWithCurrency(rawPaidOrders),
-      enrichOrdersWithCurrency(rawRecentOrders),
-    ]);
-
-    const spentSummary = summarizeTotalsByCurrency(paidOrders);
+    const recentOrders = await enrichOrdersWithCurrency(rawRecentOrders);
+    const spentSummary = formatCurrencySummary(spentByCurrencyRows);
 
     return sendSuccess(res, {
       message: 'User analytics retrieved.',
@@ -92,30 +70,77 @@ export async function getSellerDashboardAnalytics(req, res, next) {
   try {
     const db = getDB();
     const sellerId = req.user.id;
+    const ordersCol = db.collection('orders');
 
-    const [listingStats, allSellerOrders, rawRecentOrders] = await Promise.all([
-      db
-        .collection('listings')
-        .aggregate([
-          { $match: { sellerId } },
-          { $group: { _id: '$status', count: { $sum: 1 } } },
-          { $project: { _id: 0, status: '$_id', count: 1 } },
-        ])
-        .toArray(),
-      db
-        .collection('orders')
-        .find(
-          { sellerId },
-          { projection: { amount: 1, currency: 1, status: 1, paymentStatus: 1, createdAt: 1 } }
-        )
-        .toArray(),
-      db.collection('orders').find({ sellerId }).sort({ createdAt: -1 }).limit(5).toArray(),
-    ]);
+    const [listingStats, orderCountsRows, revenueByCurrencyRows, monthlyRevenueByCurrency, rawRecentOrders] =
+      await Promise.all([
+        db
+          .collection('listings')
+          .aggregate([
+            { $match: { sellerId } },
+            { $group: { _id: '$status', count: { $sum: 1 } } },
+            { $project: { _id: 0, status: '$_id', count: 1 } },
+          ])
+          .toArray(),
+        ordersCol
+          .aggregate([
+            { $match: { sellerId } },
+            {
+              $group: {
+                _id: null,
+                totalOrders: { $sum: 1 },
+                pendingShipments: {
+                  $sum: { $cond: [{ $eq: ['$status', 'confirmed'] }, 1, 0] },
+                },
+              },
+            },
+            { $project: { _id: 0, totalOrders: 1, pendingShipments: 1 } },
+          ])
+          .toArray(),
+        ordersCol
+          .aggregate([
+            { $match: { sellerId, paymentStatus: 'paid' } },
+            ...buildOrderCurrencyAggregationStages(),
+            {
+              $group: {
+                _id: '$resolvedCurrency',
+                amount: { $sum: '$amount' },
+              },
+            },
+            { $sort: { _id: 1 } },
+            { $project: { _id: 0, currency: '$_id', amount: 1 } },
+          ])
+          .toArray(),
+        ordersCol
+          .aggregate([
+            { $match: { sellerId, paymentStatus: 'paid' } },
+            ...buildOrderCurrencyAggregationStages(),
+            {
+              $group: {
+                _id: {
+                  month: { $dateToString: { format: '%Y-%m', date: '$createdAt' } },
+                  currency: '$resolvedCurrency',
+                },
+                revenue: { $sum: '$amount' },
+                orders: { $sum: 1 },
+              },
+            },
+            { $sort: { '_id.month': 1, '_id.currency': 1 } },
+            {
+              $project: {
+                _id: 0,
+                month: '$_id.month',
+                currency: '$_id.currency',
+                revenue: 1,
+                orders: 1,
+              },
+            },
+          ])
+          .toArray(),
+        ordersCol.find({ sellerId }).sort({ createdAt: -1 }).limit(5).toArray(),
+      ]);
 
-    const [enrichedOrders, recentOrders] = await Promise.all([
-      enrichOrdersWithCurrency(allSellerOrders),
-      enrichOrdersWithCurrency(rawRecentOrders),
-    ]);
+    const recentOrders = await enrichOrdersWithCurrency(rawRecentOrders);
 
     const statusMap = listingStats.reduce((acc, item) => {
       acc[item.status] = item.count;
@@ -123,10 +148,8 @@ export async function getSellerDashboardAnalytics(req, res, next) {
     }, {});
 
     const totalListings = listingStats.reduce((sum, item) => sum + item.count, 0);
-    const totalOrders = enrichedOrders.length;
-    const pendingShipments = enrichedOrders.filter((o) => o.status === 'confirmed').length;
-    const revenueSummary = summarizeTotalsByCurrency(enrichedOrders);
-    const monthlyRevenueByCurrency = buildMonthlyTrendsByCurrency(enrichedOrders, { paidOnly: true });
+    const orderCounts = orderCountsRows[0] || { totalOrders: 0, pendingShipments: 0 };
+    const revenueSummary = formatCurrencySummary(revenueByCurrencyRows);
 
     return sendSuccess(res, {
       message: 'Seller analytics retrieved.',
@@ -138,8 +161,8 @@ export async function getSellerDashboardAnalytics(req, res, next) {
           rejected: statusMap.rejected || 0,
           removed: statusMap.removed || 0,
         },
-        totalOrders,
-        pendingShipments,
+        totalOrders: orderCounts.totalOrders,
+        pendingShipments: orderCounts.pendingShipments,
         totalRevenue: revenueSummary.totalSingle,
         totalRevenueCurrency: revenueSummary.currency,
         totalRevenueByCurrency: revenueSummary.totalsByCurrency,
@@ -156,13 +179,16 @@ export async function getSellerDashboardAnalytics(req, res, next) {
 export async function getAdminDashboardAnalytics(req, res, next) {
   try {
     const db = getDB();
+    const ordersCol = db.collection('orders');
 
     const [
       totalUsers,
       totalSellers,
       pendingSellerApplications,
       totalListings,
-      allOrders,
+      totalOrders,
+      revenueByCurrencyRows,
+      monthlyOrderTrendsByCurrency,
       popularCategories,
       monthlyListingTrends,
       sellerApprovalTrends,
@@ -171,9 +197,47 @@ export async function getAdminDashboardAnalytics(req, res, next) {
       db.collection('users').countDocuments({ role: 'seller' }),
       db.collection('sellerApplications').countDocuments({ status: 'pending' }),
       db.collection('listings').countDocuments({}),
-      db
-        .collection('orders')
-        .find({}, { projection: { amount: 1, currency: 1, paymentStatus: 1, createdAt: 1 } })
+      ordersCol.countDocuments({}),
+      ordersCol
+        .aggregate([
+          { $match: { paymentStatus: 'paid' } },
+          ...buildOrderCurrencyAggregationStages(),
+          {
+            $group: {
+              _id: '$resolvedCurrency',
+              amount: { $sum: '$amount' },
+            },
+          },
+          { $sort: { _id: 1 } },
+          { $project: { _id: 0, currency: '$_id', amount: 1 } },
+        ])
+        .toArray(),
+      ordersCol
+        .aggregate([
+          ...buildOrderCurrencyAggregationStages(),
+          {
+            $group: {
+              _id: {
+                month: { $dateToString: { format: '%Y-%m', date: '$createdAt' } },
+                currency: '$resolvedCurrency',
+              },
+              orders: { $sum: 1 },
+              revenue: {
+                $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$amount', 0] },
+              },
+            },
+          },
+          { $sort: { '_id.month': 1, '_id.currency': 1 } },
+          {
+            $project: {
+              _id: 0,
+              month: '$_id.month',
+              currency: '$_id.currency',
+              orders: 1,
+              revenue: 1,
+            },
+          },
+        ])
         .toArray(),
       db
         .collection('listings')
@@ -229,9 +293,7 @@ export async function getAdminDashboardAnalytics(req, res, next) {
         .toArray(),
     ]);
 
-    const enrichedOrders = await enrichOrdersWithCurrency(allOrders);
-    const revenueSummary = summarizeTotalsByCurrency(enrichedOrders);
-    const monthlyOrderTrendsByCurrency = buildMonthlyTrendsByCurrency(enrichedOrders, { paidOnly: false });
+    const revenueSummary = formatCurrencySummary(revenueByCurrencyRows);
 
     return sendSuccess(res, {
       message: 'Admin analytics retrieved.',
@@ -240,7 +302,7 @@ export async function getAdminDashboardAnalytics(req, res, next) {
         totalSellers,
         pendingSellerApplications,
         totalListings,
-        totalOrders: enrichedOrders.length,
+        totalOrders,
         totalRevenue: revenueSummary.totalSingle,
         totalRevenueCurrency: revenueSummary.currency,
         totalRevenueByCurrency: revenueSummary.totalsByCurrency,

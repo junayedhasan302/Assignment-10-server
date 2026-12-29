@@ -1,7 +1,8 @@
 import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination, toObjectId } from '../../utils/query.js';
 import { validateAvatarInput } from '../../utils/validate.js';
-import { enrichOrdersWithCurrency } from '../order/order.model.js';
+import { buildOrderCurrencyAggregationStages } from '../order/order.model.js';
+import { createNotification } from '../notification/notification.model.js';
 import { getDB } from '../../config/db.js';
 import {
   findUserById,
@@ -186,6 +187,36 @@ export async function adminGetUsers(req, res, next) {
   }
 }
 
+export async function adminToggleVerifyUser(req, res, next) {
+  try {
+    const { id } = req.params;
+    const target = await findUserById(id);
+    if (!target) {
+      return sendError(res, { statusCode: 404, message: 'User not found.' });
+    }
+
+    const nextVerified = typeof req.body?.isVerified === 'boolean' ? req.body.isVerified : !target.isVerified;
+    const updated = await updateUserByAdmin(id, { isVerified: nextVerified });
+
+    await createNotification({
+      userId: id,
+      type: 'account_verification',
+      title: nextVerified ? 'Account Verified' : 'Account Verification Removed',
+      message: nextVerified
+        ? 'An administrator has verified your kena-becha account.'
+        : 'An administrator has removed verification from your kena-becha account.',
+      link: target.role === 'seller' ? '/dashboard/seller?tab=profile' : '/dashboard/user?tab=profile',
+    });
+
+    return sendSuccess(res, {
+      message: nextVerified ? 'User account verified.' : 'User verification removed.',
+      data: { user: updated },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 export async function adminToggleBan(req, res, next) {
   try {
     const { id } = req.params;
@@ -308,7 +339,7 @@ export async function getPublicSellerProfile(req, res, next) {
 export async function adminGetSellerStats(req, res, next) {
   try {
     const db = getDB();
-    const [sellers, listingCounts, rawOrders] = await Promise.all([
+    const [sellers, listingCounts, sellerOrderAgg, sellerRevenueAgg] = await Promise.all([
       db
         .collection('users')
         .find({ role: 'seller' }, { projection: { password: 0 } })
@@ -320,31 +351,44 @@ export async function adminGetSellerStats(req, res, next) {
         .toArray(),
       db
         .collection('orders')
-        .find({}, { projection: { sellerId: 1, amount: 1, currency: 1, paymentStatus: 1 } })
+        .aggregate([
+          { $group: { _id: '$sellerId', orders: { $sum: 1 } } },
+        ])
+        .toArray(),
+      db
+        .collection('orders')
+        .aggregate([
+          { $match: { paymentStatus: 'paid' } },
+          ...buildOrderCurrencyAggregationStages(),
+          {
+            $group: {
+              _id: { sellerId: '$sellerId', currency: '$resolvedCurrency' },
+              revenue: { $sum: '$amount' },
+            },
+          },
+          { $sort: { '_id.currency': 1 } },
+          {
+            $group: {
+              _id: '$_id.sellerId',
+              entries: { $push: { currency: '$_id.currency', revenue: '$revenue' } },
+            },
+          },
+        ])
         .toArray(),
     ]);
 
-    const orders = await enrichOrdersWithCurrency(rawOrders);
     const listingMap = Object.fromEntries(listingCounts.map((l) => [l._id, l.count]));
-    const orderMap = {};
-
-    for (const o of orders) {
-      const sid = o.sellerId;
-      if (!sid) continue;
-      if (!orderMap[sid]) {
-        orderMap[sid] = { orders: 0, revenueByCurrency: {} };
-      }
-      orderMap[sid].orders += 1;
-      if (o.paymentStatus === 'paid') {
-        const cur = o.currency ? String(o.currency).trim().toLowerCase() : 'unknown';
-        orderMap[sid].revenueByCurrency[cur] =
-          (orderMap[sid].revenueByCurrency[cur] || 0) + Number(o.amount || 0);
-      }
-    }
+    const orderCountMap = Object.fromEntries(sellerOrderAgg.map((o) => [o._id, o.orders]));
+    const revenueMap = Object.fromEntries(
+      sellerRevenueAgg.map((r) => [
+        r._id,
+        Object.fromEntries(r.entries.map((e) => [e.currency, e.revenue])),
+      ])
+    );
 
     const enriched = sellers.map((s) => {
       const sid = s._id ? s._id.toString() : s.id;
-      const revenueByCurrency = orderMap[sid]?.revenueByCurrency || {};
+      const revenueByCurrency = revenueMap[sid] || {};
       const currencies = Object.keys(revenueByCurrency);
       const totalRevenue =
         currencies.length === 1 && currencies[0] !== 'unknown'
@@ -355,7 +399,7 @@ export async function adminGetSellerStats(req, res, next) {
       return {
         ...s,
         totalListings: listingMap[sid] || 0,
-        totalOrders: orderMap[sid]?.orders || 0,
+        totalOrders: orderCountMap[sid] || 0,
         totalRevenue,
         totalRevenueCurrency: currencies.length === 1 ? currencies[0] : currencies.length > 1 ? 'mixed' : null,
         totalRevenueByCurrency: revenueByCurrency,

@@ -95,6 +95,95 @@ export async function enrichOrderWithCurrency(order) {
   return enriched;
 }
 
+/**
+ * MongoDB aggregation stages that attach `resolvedCurrency` to each order document
+ * without mutating stored records.
+ * Priority: explicit order.currency > paid > refunded > latest payment currency > 'unknown'.
+ */
+export function buildOrderCurrencyAggregationStages() {
+  return [
+    {
+      $addFields: {
+        _orderIdStr: { $toString: '$_id' },
+      },
+    },
+    {
+      $lookup: {
+        from: 'payments',
+        let: { oid: '$_orderIdStr' },
+        pipeline: [
+          { $match: { $expr: { $eq: ['$orderId', '$$oid'] } } },
+          {
+            $addFields: {
+              _priority: {
+                $switch: {
+                  branches: [
+                    { case: { $eq: ['$status', 'paid'] }, then: 3 },
+                    { case: { $eq: ['$status', 'refunded'] }, then: 2 },
+                  ],
+                  default: 1,
+                },
+              },
+              _rawCurrency: {
+                $ifNull: ['$currency', '$gatewayResponse.currency'],
+              },
+            },
+          },
+          { $match: { _rawCurrency: { $type: 'string', $ne: '' } } },
+          { $sort: { _priority: -1, createdAt: -1 } },
+          { $limit: 1 },
+          {
+            $project: {
+              _id: 0,
+              currency: { $toLower: { $trim: { input: '$_rawCurrency' } } },
+            },
+          },
+        ],
+        as: '_paymentCurrencyMatch',
+      },
+    },
+    {
+      $addFields: {
+        _explicitCurrency: {
+          $cond: [
+            { $eq: [{ $type: '$currency' }, 'string'] },
+            { $toLower: { $trim: { input: '$currency' } } },
+            '',
+          ],
+        },
+        _fallbackCurrency: {
+          $ifNull: [{ $arrayElemAt: ['$_paymentCurrencyMatch.currency', 0] }, 'unknown'],
+        },
+      },
+    },
+    {
+      $addFields: {
+        resolvedCurrency: {
+          $cond: [
+            {
+              $and: [
+                { $ne: ['$_explicitCurrency', ''] },
+                { $ne: ['$_explicitCurrency', 'unknown'] },
+              ],
+            },
+            '$_explicitCurrency',
+            {
+              $cond: [
+                { $ne: ['$_fallbackCurrency', ''] },
+                '$_fallbackCurrency',
+                'unknown',
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      $unset: ['_orderIdStr', '_paymentCurrencyMatch', '_explicitCurrency', '_fallbackCurrency'],
+    },
+  ];
+}
+
 export async function createOrder({ buyerId, sellerId, listingId, listingTitle, amount, currency = 'bdt', shippingAddress }) {
   const db = getDB();
   const now = new Date();
