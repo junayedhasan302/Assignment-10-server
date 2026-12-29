@@ -47,6 +47,52 @@ export function getClient() {
 }
 
 /**
+ * Runs `work(session)` inside a MongoDB transaction when the deployment supports
+ * transactions (replica set / mongos, e.g., MongoDB Atlas M0+).
+ * Falls back cleanly to running `work(null)` on standalone MongoDB instances
+ * (e.g., default local MongoMemoryServer) where transactions are unavailable.
+ */
+export async function runInTransactionIfSupported(work) {
+  if (!client) {
+    return { result: await work(null), usedTransaction: false };
+  }
+
+  let usedTransaction = false;
+  const session = client.startSession();
+  try {
+    let result;
+    try {
+      await session.withTransaction(async () => {
+        usedTransaction = true;
+        result = await work(session);
+      });
+      return { result, usedTransaction };
+    } catch (err) {
+      const msg = String(err?.message || '');
+      const origMsg = String(err?.errorResponse?.originalError?.message || err?.originalError?.message || '');
+      const unsupported =
+        err?.code === 20 ||
+        err?.code === 263 ||
+        err?.errorResponse?.originalError?.code === 20 ||
+        msg.includes('Transaction numbers are only allowed on a replica set') ||
+        msg.includes('does not support retryable writes') ||
+        msg.includes('sessions are not supported') ||
+        origMsg.includes('Transaction numbers are only allowed on a replica set');
+
+      if (!unsupported) {
+        throw err;
+      }
+
+      // Standalone MongoDB fallback: execute with atomic per-document guards.
+      result = await work(null);
+      return { result, usedTransaction: false };
+    }
+  } finally {
+    await session.endSession();
+  }
+}
+
+/**
  * Gracefully closes the MongoDB client connection.
  */
 export async function closeDB() {

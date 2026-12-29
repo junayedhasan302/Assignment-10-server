@@ -42,9 +42,11 @@ async function authenticateFromHeader(authHeader) {
   try {
     const jwks = await auth.api.getJwks();
     const keySet = createLocalJWKSet(jwks);
-    const { payload } = await jwtVerify(token, keySet);
+    const { payload } = await jwtVerify(token, keySet, {
+      clockTolerance: 5,
+    });
 
-    if (!payload?.sub) {
+    if (!payload?.sub || typeof payload.sub !== 'string') {
       return { error: { statusCode: 401, message: 'Invalid token payload.' } };
     }
 

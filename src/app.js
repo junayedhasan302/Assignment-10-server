@@ -5,6 +5,7 @@ import { getDB } from './config/db.js';
 import { getAuth } from './config/auth.js';
 import { sendError, sendSuccess } from './utils/response.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
+import { createRateLimiter } from './middleware/rateLimit.js';
 import authRoutes from './module/auth/auth.routes.js';
 import userRoutes from './module/user/user.routes.js';
 import sellerApplicationRoutes from './module/sellerApplication/sellerApplication.routes.js';
@@ -12,6 +13,7 @@ import categoryRoutes from './module/category/category.routes.js';
 import listingRoutes from './module/listing/listing.routes.js';
 import orderRoutes from './module/order/order.routes.js';
 import paymentRoutes from './module/payment/payment.routes.js';
+import { handleStripeWebhook } from './module/payment/payment.controller.js';
 import reviewRoutes from './module/review/review.routes.js';
 import analyticsRoutes from './module/analytics/analytics.routes.js';
 import aiRoutes from './module/ai/ai.routes.js';
@@ -19,6 +21,10 @@ import notificationRoutes from './module/notification/notification.routes.js';
 
 const app = express();
 app.disable('x-powered-by');
+if (process.env.NODE_ENV === 'production') {
+  const trustProxy = Number.parseInt(process.env.TRUST_PROXY || '1', 10);
+  app.set('trust proxy', Number.isNaN(trustProxy) ? 1 : trustProxy);
+}
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -40,8 +46,36 @@ app.use(
   })
 );
 
+const globalLimiter = createRateLimiter({
+  name: 'global',
+  windowMs: 60_000,
+  max: 300,
+  message: 'Too many requests. Please slow down and try again shortly.',
+});
+const authLimiter = createRateLimiter({
+  name: 'auth',
+  windowMs: 15 * 60_000,
+  max: 60,
+  message: 'Too many authentication attempts. Please try again later.',
+  skip: (req) => req.method === 'GET',
+});
+const aiLimiter = createRateLimiter({
+  name: 'ai',
+  windowMs: 60_000,
+  max: 20,
+  message: 'Too many AI assistant requests. Please wait a moment and try again.',
+});
+const paymentLimiter = createRateLimiter({
+  name: 'payment',
+  windowMs: 60_000,
+  max: 20,
+  message: 'Too many payment requests. Please wait a moment and try again.',
+});
+
+app.use('/api', globalLimiter);
+
 // Custom auth endpoints (must run before Better Auth wildcard handler)
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', authLimiter, authRoutes);
 
 // Mount Better Auth handler BEFORE express.json()
 app.all('/api/auth/*splat', (req, res) => {
@@ -55,8 +89,13 @@ app.all('/api/auth/*splat', (req, res) => {
   return toNodeHandler(auth)(req, res);
 });
 
-app.use(express.json({ limit: '4mb' }));
-app.use(express.urlencoded({ extended: true }));
+// Stripe webhook MUST receive raw JSON body for HMAC signature verification (before express.json)
+app.post('/api/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
+
+// Larger body limit only for base64 avatar upload endpoint; tighter global limit elsewhere
+app.use('/api/users/profile/avatar', express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '512kb' }));
+app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
 app.get('/api/health', async (req, res) => {
   const db = getDB();
@@ -89,10 +128,10 @@ app.use('/api/seller-applications', sellerApplicationRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/listings', listingRoutes);
 app.use('/api/orders', orderRoutes);
-app.use('/api/payments', paymentRoutes);
+app.use('/api/payments', paymentLimiter, paymentRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/analytics', analyticsRoutes);
-app.use('/api/ai', aiRoutes);
+app.use('/api/ai', aiLimiter, aiRoutes);
 app.use('/api/notifications', notificationRoutes);
 
 app.use(notFoundHandler);

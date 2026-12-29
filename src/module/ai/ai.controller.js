@@ -73,6 +73,9 @@ export async function askShoppingAssistant(req, res, next) {
     if (!message || typeof message !== 'string' || !message.trim()) {
       return sendError(res, { statusCode: 400, message: 'Message is required.' });
     }
+    if (message.trim().length > 1000) {
+      return sendError(res, { statusCode: 400, message: 'Message must be 1000 characters or fewer.' });
+    }
 
     const db = getDB();
     const { maxPrice, location, keywords } = parseSearchHints(message);

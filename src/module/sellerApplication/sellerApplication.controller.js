@@ -27,12 +27,18 @@ export async function applyAsSeller(req, res, next) {
     if (!businessName || typeof businessName !== 'string' || !businessName.trim()) {
       return sendError(res, { statusCode: 400, message: 'Business name is required.' });
     }
+    const cleanName = businessName.trim();
+    const cleanDesc = String(businessDescription || '').trim();
+    const cleanDoc = String(nidOrDocument || '').trim();
+    if (cleanName.length > 120 || cleanDesc.length > 1000 || cleanDoc.length > 100) {
+      return sendError(res, { statusCode: 400, message: 'Application fields exceed maximum allowed length.' });
+    }
 
     const application = await createSellerApplication({
       userId: req.user.id,
-      businessName: businessName.trim(),
-      businessDescription: String(businessDescription).trim(),
-      nidOrDocument: String(nidOrDocument).trim(),
+      businessName: cleanName,
+      businessDescription: cleanDesc,
+      nidOrDocument: cleanDoc,
     });
 
     return sendSuccess(res, {

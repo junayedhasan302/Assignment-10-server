@@ -26,16 +26,23 @@ export function notFoundHandler(req, res) {
  * Centralized Express error-handling middleware.
  */
 export function errorHandler(err, req, res, _next) {
-  const statusCode = err.statusCode || 500;
-  const message = err.message || 'Internal server error';
+  const statusCode = err.statusCode || (err.type === 'entity.too.large' ? 413 : 500);
+  const isProd = process.env.NODE_ENV === 'production';
 
-  if (process.env.NODE_ENV !== 'production' && statusCode >= 500) {
+  let message = err.message || 'Internal server error';
+  if (statusCode === 413) {
+    message = 'Request payload is too large.';
+  } else if (isProd && statusCode >= 500) {
+    message = 'Internal server error';
+  }
+
+  if (!isProd && statusCode >= 500) {
     console.error('[Server Error]', err);
   }
 
   return sendError(res, {
     statusCode,
     message,
-    errors: err.errors || null,
+    errors: isProd && statusCode >= 500 ? null : err.errors || null,
   });
 }

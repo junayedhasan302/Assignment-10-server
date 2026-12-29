@@ -26,6 +26,11 @@ export async function submitReview(req, res, next) {
       return sendError(res, { statusCode: 400, message: 'Only delivered orders can be reviewed.' });
     }
 
+    const trimmedComment = String(comment || '').trim();
+    if (trimmedComment.length > 1000) {
+      return sendError(res, { statusCode: 400, message: 'Review comment must be 1000 characters or fewer.' });
+    }
+
     const review = await createReview({
       orderId: order._id.toString(),
       reviewerId: req.user.id,
@@ -33,7 +38,7 @@ export async function submitReview(req, res, next) {
       sellerId: order.sellerId,
       listingId: order.listingId,
       rating: numericRating,
-      comment: String(comment).trim(),
+      comment: trimmedComment,
     });
 
     return sendSuccess(res, {
