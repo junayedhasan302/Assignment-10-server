@@ -140,6 +140,10 @@ describe('Payment Mismatches, AI Edge Cases & Seller Stats', () => {
       body: JSON.stringify({ listingId, shippingAddress: 'Zindabazar, Sylhet' }),
     });
     const d1 = (await c1.json()).data;
+    assert.equal(d1.currency, 'bdt');
+    const createdSession = sessions.get(d1.sessionId);
+    assert.equal(createdSession.currency, 'bdt');
+    assert.equal(createdSession.amount_total, 3500000);
 
     // Unpaid session must fail with 400
     const v1 = await fetch(`${baseUrl}/api/payments/checkout-verify`, {
@@ -161,6 +165,16 @@ describe('Payment Mismatches, AI Edge Cases & Seller Stats', () => {
       body: JSON.stringify({ sessionId: d1.sessionId }),
     });
     assert.equal(v2.status, 400);
+
+    // Currency mismatch (e.g., usd session for a bdt payment) must fail with 400
+    tampered.amount_total = 3500000;
+    tampered.currency = 'usd';
+    const v3 = await fetch(`${baseUrl}/api/payments/checkout-verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyerToken}` },
+      body: JSON.stringify({ sessionId: d1.sessionId }),
+    });
+    assert.equal(v3.status, 400);
   });
 
   it('handles AI validation, database_fallback mode, and 429 rate-limit errors', async () => {
