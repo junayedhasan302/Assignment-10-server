@@ -9,3 +9,7 @@ coverage/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+.vercel
+.env*
+!.env.example
