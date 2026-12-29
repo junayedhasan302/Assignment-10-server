@@ -182,11 +182,22 @@ export async function askShoppingAssistant(req, res, next) {
     const fullPrompt = `${systemPrompt}\n\n${safeHistory ? `Conversation History:\n${safeHistory}\n\n` : ''}User: ${message.trim()}`;
 
     let response;
+    let geminiTimeoutId;
     try {
-      response = await aiClient.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
-        contents: fullPrompt,
+      const timeoutPromise = new Promise((_, reject) => {
+        geminiTimeoutId = setTimeout(() => {
+          const timeoutErr = new Error('Gemini request timed out');
+          timeoutErr.code = 'GEMINI_TIMEOUT';
+          reject(timeoutErr);
+        }, 8000);
       });
+      response = await Promise.race([
+        aiClient.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: fullPrompt,
+        }),
+        timeoutPromise,
+      ]);
     } catch (aiError) {
       if (aiError?.status === 429) {
         return sendError(res, {
@@ -211,6 +222,8 @@ export async function askShoppingAssistant(req, res, next) {
           aiMode: 'database_fallback',
         },
       });
+    } finally {
+      if (geminiTimeoutId) clearTimeout(geminiTimeoutId);
     }
 
     const replyText = response?.text || 'I could not generate a response right now. Please try again.';
