@@ -3,6 +3,7 @@ import cors from 'cors';
 import { toNodeHandler } from 'better-auth/node';
 import { getDB } from './config/db.js';
 import { getAuth } from './config/auth.js';
+import { ensureAppInitialized } from './config/bootstrap.js';
 import { sendError, sendSuccess } from './utils/response.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
@@ -73,6 +74,19 @@ const paymentLimiter = createRateLimiter({
 });
 
 app.use('/api', globalLimiter);
+
+// Lazy idempotent serverless bootstrap (ensures DB, indexes, and Better Auth are ready on cold starts)
+app.use('/api', async (_req, _res, next) => {
+  if ((getDB() && getAuth()) || !process.env.MONGODB_URI) {
+    return next();
+  }
+  try {
+    await ensureAppInitialized();
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+});
 
 // Custom auth endpoints (must run before Better Auth wildcard handler)
 app.use('/api/auth', authLimiter, authRoutes);

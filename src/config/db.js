@@ -3,14 +3,20 @@ import { MongoClient } from 'mongodb';
 
 let client = null;
 let db = null;
+let connectPromise = null;
 
 /**
- * Connects to MongoDB using MONGODB_URI (or an optional override URI for tests)
- * and returns the database instance.
+ * Connects to MongoDB using MONGODB_URI (or an optional override URI for tests).
+ * Reuses both warm connections and in-flight connection promises so concurrent
+ * serverless cold-start invocations never open duplicate MongoClient instances.
  */
 export async function connectDB(overrideUri = null, overrideDbName = null) {
   if (db && !overrideUri) {
     return db;
+  }
+
+  if (connectPromise && !overrideUri) {
+    return connectPromise;
   }
 
   const uri = overrideUri || process.env.MONGODB_URI;
@@ -21,15 +27,37 @@ export async function connectDB(overrideUri = null, overrideDbName = null) {
     return null;
   }
 
-  if (uri.startsWith('mongodb+srv://')) {
+  // Only override DNS servers locally on Windows where Node SRV lookup can fail;
+  // Vercel and Linux production runtimes use native DNS.
+  if (uri.startsWith('mongodb+srv://') && process.platform === 'win32' && !process.env.VERCEL) {
     dns.setServers(['8.8.8.8', '1.1.1.1']);
   }
 
-  client = new MongoClient(uri);
-  await client.connect();
-  db = client.db(dbName);
-  console.log(`[DB] Connected to MongoDB database: ${dbName}`);
-  return db;
+  const task = (async () => {
+    const nextClient = new MongoClient(uri);
+    try {
+      await nextClient.connect();
+      const nextDb = nextClient.db(dbName);
+      client = nextClient;
+      db = nextDb;
+      console.log(`[DB] Connected to MongoDB database: ${dbName}`);
+      return nextDb;
+    } catch (error) {
+      await nextClient.close().catch(() => {});
+      if (!overrideUri) {
+        connectPromise = null;
+        client = null;
+        db = null;
+      }
+      throw error;
+    }
+  })();
+
+  if (!overrideUri) {
+    connectPromise = task;
+  }
+
+  return task;
 }
 
 /**
@@ -51,6 +79,7 @@ export function getClient() {
  * transactions (replica set / mongos, e.g., MongoDB Atlas M0+).
  * Falls back cleanly to running `work(null)` on standalone MongoDB instances
  * (e.g., default local MongoMemoryServer) where transactions are unavailable.
+ * Ordinary errors are always rethrown without fallback retry.
  */
 export async function runInTransactionIfSupported(work) {
   if (!client) {
@@ -93,9 +122,10 @@ export async function runInTransactionIfSupported(work) {
 }
 
 /**
- * Gracefully closes the MongoDB client connection.
+ * Gracefully closes the MongoDB client connection and resets cached promises.
  */
 export async function closeDB() {
+  connectPromise = null;
   if (client) {
     await client.close();
     client = null;

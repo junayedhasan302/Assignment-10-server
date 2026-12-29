@@ -39,6 +39,17 @@ export function initAuth(forceReinit = false) {
   const secret = process.env.BETTER_AUTH_SECRET || 'dev-only-change-this-secret-before-production-32chars';
   const trustedOrigin = process.env.CLIENT_URL || 'http://localhost:3000';
 
+  let isCrossSiteProd = false;
+  if (isProd) {
+    try {
+      const clientHost = new URL(trustedOrigin).hostname;
+      const authHost = new URL(baseURL).hostname;
+      isCrossSiteProd = clientHost !== authHost;
+    } catch {
+      isCrossSiteProd = false;
+    }
+  }
+
   const socialProviders = isGoogleAuthEnabled()
     ? {
         google: {
@@ -53,6 +64,17 @@ export function initAuth(forceReinit = false) {
     baseURL,
     secret,
     trustedOrigins: [trustedOrigin, baseURL],
+    ...(isProd
+      ? {
+          advanced: {
+            defaultCookieAttributes: {
+              sameSite: isCrossSiteProd ? 'none' : 'lax',
+              secure: true,
+              httpOnly: true,
+            },
+          },
+        }
+      : {}),
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 6,

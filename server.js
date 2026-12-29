@@ -1,18 +1,13 @@
 import 'dotenv/config';
 import app from './src/app.js';
-import { connectDB, closeDB } from './src/config/db.js';
-import { ensureIndexes } from './src/config/indexes.js';
-import { initAuth } from './src/config/auth.js';
+import { closeDB } from './src/config/db.js';
+import { ensureAppInitialized } from './src/config/bootstrap.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 
 async function startServer() {
   try {
-    const db = await connectDB();
-    if (db) {
-      await ensureIndexes(db);
-      initAuth();
-    }
+    await ensureAppInitialized();
 
     const server = app.listen(PORT, () => {
       console.log(`[Server] Assignment-10 backend listening on http://localhost:${PORT}`);
@@ -34,4 +29,9 @@ async function startServer() {
   }
 }
 
-startServer();
+// Vercel invokes the default-exported Express app directly as a serverless function.
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;
