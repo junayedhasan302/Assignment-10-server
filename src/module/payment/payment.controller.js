@@ -2,17 +2,14 @@ import crypto from 'node:crypto';
 import { getDB } from '../../config/db.js';
 import { sendError, sendSuccess } from '../../utils/response.js';
 import { parsePagination, toObjectId } from '../../utils/query.js';
+import { sanitizeImageUrls } from '../../utils/validate.js';
 import { findListingById } from '../listing/listing.model.js';
 import { createNotification } from '../notification/notification.model.js';
 import { createOrder, enrichOrderWithCurrency, findOrderById, updateOrderById } from '../order/order.model.js';
 import { getStripeClient } from './payment.service.js';
 
 function getStripeProductImages(images) {
-  if (!Array.isArray(images)) return [];
-  return images
-    .filter((url) => typeof url === 'string' && /^https?:\/\//i.test(url.trim()))
-    .map((url) => url.trim())
-    .slice(0, 8);
+  return sanitizeImageUrls(images).slice(0, 8);
 }
 
 async function fetchListingImage(listingId) {

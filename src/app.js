@@ -18,6 +18,16 @@ import aiRoutes from './module/ai/ai.routes.js';
 import notificationRoutes from './module/notification/notification.routes.js';
 
 const app = express();
+app.disable('x-powered-by');
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  next();
+});
 
 const allowedOrigin = process.env.CLIENT_URL || 'http://localhost:3000';
 

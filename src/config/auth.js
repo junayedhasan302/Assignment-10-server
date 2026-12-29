@@ -32,6 +32,10 @@ export function initAuth(forceReinit = false) {
   }
 
   const baseURL = process.env.BETTER_AUTH_URL || `http://localhost:${process.env.PORT || 5000}`;
+  const isProd = process.env.NODE_ENV === 'production';
+  if (isProd && !process.env.BETTER_AUTH_SECRET) {
+    throw new Error('BETTER_AUTH_SECRET must be set in production.');
+  }
   const secret = process.env.BETTER_AUTH_SECRET || 'dev-only-change-this-secret-before-production-32chars';
   const trustedOrigin = process.env.CLIENT_URL || 'http://localhost:3000';
 
