@@ -5,14 +5,22 @@ import { createReview, deleteReviewById, listReviews } from './review.model.js';
 
 export async function submitReview(req, res, next) {
   try {
-    const { orderId, rating, comment = '' } = req.body || {};
-    if (!orderId || rating === undefined) {
+    const { orderId, listingId, rating, comment } = req.body || {};
+    if (!orderId || rating === undefined || rating === null || rating === '') {
       return sendError(res, { statusCode: 400, message: 'orderId and rating are required.' });
     }
 
     const numericRating = Number(rating);
     if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
       return sendError(res, { statusCode: 400, message: 'Rating must be an integer between 1 and 5.' });
+    }
+
+    const trimmedComment = typeof comment === 'string' ? comment.trim() : '';
+    if (!trimmedComment) {
+      return sendError(res, { statusCode: 400, message: 'Review comment is required.' });
+    }
+    if (trimmedComment.length > 1000) {
+      return sendError(res, { statusCode: 400, message: 'Review comment must be 1000 characters or fewer.' });
     }
 
     const order = await findOrderById(orderId);
@@ -22,13 +30,14 @@ export async function submitReview(req, res, next) {
     if (order.buyerId !== req.user.id) {
       return sendError(res, { statusCode: 403, message: 'Forbidden: you can only review your own orders.' });
     }
+    if (listingId !== undefined && listingId !== null && listingId !== '' && String(listingId) !== String(order.listingId)) {
+      return sendError(res, {
+        statusCode: 400,
+        message: 'Listing does not match the specified order.',
+      });
+    }
     if (order.status !== 'delivered') {
       return sendError(res, { statusCode: 400, message: 'Only delivered orders can be reviewed.' });
-    }
-
-    const trimmedComment = String(comment || '').trim();
-    if (trimmedComment.length > 1000) {
-      return sendError(res, { statusCode: 400, message: 'Review comment must be 1000 characters or fewer.' });
     }
 
     const review = await createReview({

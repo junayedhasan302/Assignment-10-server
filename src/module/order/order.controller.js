@@ -65,9 +65,35 @@ export async function getMyOrders(req, res, next) {
     const { status = '' } = req.query;
     const { items, total } = await listOrders({ buyerId: req.user.id, status, skip, limit });
 
+    // Attach accurate review status per order in a single batched query (no N+1)
+    const orderIds = items.map((o) => o?._id?.toString()).filter(Boolean);
+    const reviewMap = new Map();
+    if (orderIds.length > 0) {
+      const reviewDocs = await getDB()
+        .collection('reviews')
+        .find(
+          { orderId: { $in: orderIds } },
+          { projection: { _id: 1, orderId: 1, rating: 1 } }
+        )
+        .toArray();
+      for (const rev of reviewDocs) {
+        reviewMap.set(String(rev.orderId), { id: rev._id.toString(), rating: rev.rating });
+      }
+    }
+
+    const ordersWithReviewStatus = items.map((order) => {
+      const oid = order?._id?.toString();
+      const reviewInfo = oid ? reviewMap.get(oid) : null;
+      return {
+        ...order,
+        hasReview: Boolean(reviewInfo),
+        reviewRating: reviewInfo ? reviewInfo.rating : null,
+      };
+    });
+
     return sendSuccess(res, {
       message: 'Orders retrieved.',
-      data: { orders: items },
+      data: { orders: ordersWithReviewStatus },
       meta: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
     });
   } catch (error) {
